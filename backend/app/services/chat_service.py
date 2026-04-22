@@ -2,11 +2,11 @@ import json
 import asyncio
 from typing import AsyncGenerator
 from fastapi import HTTPException
+import httpx
 
 from llama_index.core import VectorStoreIndex, Settings as LlamaSettings
 from llama_index.core.schema import TextNode
-from llama_index.llms.openai import OpenAI
-from llama_index.embeddings.openai import OpenAIEmbedding
+from llama_index.core import Document
 
 from app.core.config import get_settings
 from app.core.database import get_db, get_redis
@@ -14,15 +14,13 @@ from app.models.schemas import ChatRequest, ChatResponse, TimestampHit
 
 settings = get_settings()
 
-LlamaSettings.llm = OpenAI(model="gpt-4o-mini", api_key=settings.OPENAI_API_KEY)
-LlamaSettings.embed_model = OpenAIEmbedding(api_key=settings.OPENAI_API_KEY)
+HF_API_URL = "https://api-inference.huggingface.co/models"
 
 
 async def _load_index(doc: dict) -> VectorStoreIndex:
     """Reconstruct a VectorStoreIndex from the persisted node list."""
     nodes = [TextNode.from_json(n) for n in doc.get("nodes_json", [])]
     if not nodes:
-        # Fallback: build from raw transcript text
         from llama_index.core import Document
         nodes_doc = Document(text=doc.get("transcript", ""), metadata={"filename": doc.get("filename", "")})
         return VectorStoreIndex.from_documents([nodes_doc])
@@ -43,7 +41,23 @@ def _find_timestamps(question: str, segments: list[dict]) -> list[TimestampHit]:
                 end_seconds=seg["end"],
                 text=seg["text"].strip(),
             ))
-    return hits[:5]  # max 5 hits
+    return hits[:5]
+
+
+async def _query_hf_llm(prompt: str) -> str:
+    """Query Hugging Face LLM via Inference API."""
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        response = await client.post(
+            f"{HF_API_URL}/{settings.HF_LLM_MODEL}",
+            headers={"Authorization": f"Bearer {settings.HF_API_KEY}"},
+            json={"inputs": prompt, "parameters": {"max_length": 512}},
+        )
+        if response.status_code != 200:
+            raise HTTPException(status_code=500, detail=f"HF API error: {response.text}")
+        result = response.json()
+        if isinstance(result, list) and len(result) > 0:
+            return result[0].get("generated_text", "")
+        return ""
 
 
 async def answer_question(req: ChatRequest, user_id: str) -> ChatResponse:
@@ -53,7 +67,6 @@ async def answer_question(req: ChatRequest, user_id: str) -> ChatResponse:
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
 
-    # Check Redis cache
     redis = get_redis()
     cache_key = f"qa:{req.document_id}:{req.question[:80]}"
     if redis:
@@ -63,14 +76,9 @@ async def answer_question(req: ChatRequest, user_id: str) -> ChatResponse:
             return ChatResponse(**data)
 
     index = await _load_index(doc)
-    chat_engine = index.as_chat_engine(chat_mode="condense_plus_context", verbose=False)
+    query_engine = index.as_query_engine()
 
-    # Build history string
-    history_str = ""
-    for msg in (req.history or []):
-        history_str += f"{msg.role.capitalize()}: {msg.content}\n"
-
-    response = chat_engine.chat(req.question)
+    response = query_engine.query(req.question)
     answer = str(response)
     sources = list({n.metadata.get("filename", "") for n in response.source_nodes if n.metadata})
 
@@ -95,14 +103,7 @@ async def stream_answer(req: ChatRequest, user_id: str) -> AsyncGenerator[str, N
     index = await _load_index(doc)
     query_engine = index.as_query_engine(streaming=True)
 
-    # Prepend history as context
-    history_context = ""
-    for msg in (req.history or []):
-        history_context += f"{msg.role.capitalize()}: {msg.content}\n"
-
-    full_question = f"{history_context}User: {req.question}" if history_context else req.question
-
-    # Use synchronous streaming generator — LlamaIndex response_gen is a sync iterator
+    full_question = req.question
     streaming_response = query_engine.query(full_question)
 
     full_answer = ""
@@ -115,7 +116,6 @@ async def stream_answer(req: ChatRequest, user_id: str) -> AsyncGenerator[str, N
 
     yield f"data: {json.dumps({'done': True, 'timestamps': [t.model_dump() for t in timestamps]})}\n\n"
 
-    # Cache the full answer
     redis = get_redis()
     if redis and full_answer:
         cache_key = f"qa:{req.document_id}:{req.question[:80]}"

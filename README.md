@@ -5,6 +5,7 @@
 ---
 
 ## Table of Contents
+
 - [Features](#features)
 - [Tech Stack](#tech-stack)
 - [Architecture](#architecture)
@@ -35,19 +36,20 @@
 
 ## Tech Stack
 
-| Layer | Technology |
-|-------|-----------|
-| Backend | FastAPI (Python 3.11) |
-| AI/LLM | LlamaIndex + OpenAI GPT-4o-mini |
-| ASR | OpenAI Whisper API |
-| Database | MongoDB (motor async driver) |
-| Cache | Redis |
-| Auth | JWT (python-jose) + bcrypt |
-| Rate Limiting | SlowAPI |
-| Frontend | React 18 + Vite + Tailwind CSS |
-| Serving | Nginx (prod) / Vite dev server |
-| Containers | Docker + Docker Compose |
-| CI/CD | GitHub Actions |
+| Layer         | Technology                                     |
+| ------------- | ---------------------------------------------- |
+| Backend       | FastAPI (Python 3.11)                          |
+| AI/LLM        | LlamaIndex + Hugging Face (Llama-2-7b-chat-hf) |
+| ASR           | Hugging Face (Whisper Large v3)                |
+| Embeddings    | Hugging Face (sentence-transformers)           |
+| Database      | MongoDB (motor async driver)                   |
+| Cache         | Redis                                          |
+| Auth          | JWT (python-jose) + bcrypt                     |
+| Rate Limiting | SlowAPI                                        |
+| Frontend      | React 18 + Vite + Tailwind CSS                 |
+| Serving       | Nginx (prod) / Vite dev server                 |
+| Containers    | Docker + Docker Compose                        |
+| CI/CD         | GitHub Actions                                 |
 
 ---
 
@@ -72,8 +74,9 @@ Nginx (port 80)
 ## Quick Start (Docker)
 
 ### Prerequisites
+
 - Docker & Docker Compose installed
-- OpenAI API key
+- Hugging Face API key (free at https://huggingface.co/settings/tokens)
 
 ### Steps
 
@@ -84,7 +87,7 @@ cd docqa
 
 # 2. Set up backend environment
 cp backend/.env.example backend/.env
-# Edit backend/.env and add your OPENAI_API_KEY
+# Edit backend/.env and add your HF_API_KEY
 
 # 3. Start all services
 docker compose up --build
@@ -113,7 +116,7 @@ pip install -r requirements.txt
 
 # Copy and edit env
 cp .env.example .env
-# Set OPENAI_API_KEY, MONGODB_URL=mongodb://localhost:27017, REDIS_URL=redis://localhost:6379
+# Set HF_API_KEY, MONGODB_URL=mongodb://localhost:27017, REDIS_URL=redis://localhost:6379
 
 # Start MongoDB and Redis (or use Docker)
 docker run -d -p 27017:27017 mongo:7
@@ -149,9 +152,11 @@ Interactive Swagger UI is available at `/docs` when the backend is running.
 ### Authentication
 
 #### `POST /api/auth/register`
+
 Register a new user.
 
 **Request body:**
+
 ```json
 {
   "username": "alice",
@@ -161,6 +166,7 @@ Register a new user.
 ```
 
 **Response:**
+
 ```json
 {
   "access_token": "eyJ...",
@@ -170,9 +176,11 @@ Register a new user.
 ```
 
 #### `POST /api/auth/login`
+
 Login with email and password.
 
 **Request body:**
+
 ```json
 {
   "email": "alice@example.com",
@@ -187,6 +195,7 @@ Login with email and password.
 All document endpoints require `Authorization: Bearer <token>` header.
 
 #### `POST /api/documents/upload`
+
 Upload a PDF, audio, or video file.
 
 **Form data:** `file` (multipart)
@@ -194,9 +203,11 @@ Upload a PDF, audio, or video file.
 **Response:** `DocumentMeta` object with `id`, `filename`, `file_type`, `summary`, `transcript`, `duration_seconds`
 
 #### `GET /api/documents/`
+
 List all documents belonging to the current user.
 
 #### `DELETE /api/documents/{doc_id}`
+
 Delete a document and its stored file.
 
 ---
@@ -204,9 +215,11 @@ Delete a document and its stored file.
 ### Chat
 
 #### `POST /api/chat/`
+
 Ask a question (non-streaming, cached).
 
 **Request body:**
+
 ```json
 {
   "document_id": "uuid",
@@ -216,22 +229,29 @@ Ask a question (non-streaming, cached).
 ```
 
 **Response:**
+
 ```json
 {
   "answer": "The main findings include...",
   "timestamps": [
-    { "start_seconds": 42.0, "end_seconds": 58.0, "text": "The findings show..." }
+    {
+      "start_seconds": 42.0,
+      "end_seconds": 58.0,
+      "text": "The findings show..."
+    }
   ],
   "sources": ["report.pdf"]
 }
 ```
 
 #### `POST /api/chat/stream`
+
 Ask a question with real-time SSE streaming.
 
 **Same request body as above.**
 
 **Response:** `text/event-stream`
+
 ```
 data: {"token": "The "}
 data: {"token": "main "}
@@ -244,6 +264,7 @@ data: {"done": true, "timestamps": [...]}
 ### Health
 
 #### `GET /health`
+
 Returns `{"status": "ok", "service": "DocQA"}` — used by Docker health checks.
 
 ---
@@ -265,6 +286,7 @@ open htmlcov/index.html
 ```
 
 The test suite uses:
+
 - **fakeredis** — in-memory Redis replacement
 - **mongomock-motor** — in-memory MongoDB replacement
 - **httpx AsyncClient** — async HTTP test client
@@ -280,7 +302,7 @@ GitHub Actions runs on every push and PR:
 
 1. **`test-backend`** — Install deps → run pytest with 95% coverage gate
 2. **`build-frontend`** — `npm ci` → `npm run build`
-3. **`docker`** *(main branch only)* — Build and push images to GitHub Container Registry (GHCR)
+3. **`docker`** _(main branch only)_ — Build and push images to GitHub Container Registry (GHCR)
 
 See `.github/workflows/ci.yml` for full pipeline definition.
 
@@ -288,17 +310,19 @@ See `.github/workflows/ci.yml` for full pipeline definition.
 
 ## Environment Variables
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `OPENAI_API_KEY` | *(required)* | Your OpenAI API key |
-| `SECRET_KEY` | *(required)* | JWT signing secret (change in prod!) |
-| `MONGODB_URL` | `mongodb://mongo:27017` | MongoDB connection string |
-| `MONGODB_DB` | `docqa` | Database name |
-| `REDIS_URL` | `redis://redis:6379` | Redis connection string |
-| `RATE_LIMIT_PER_MINUTE` | `30` | API rate limit per IP |
-| `MAX_FILE_SIZE_MB` | `100` | Max upload file size |
-| `UPLOAD_DIR` | `/tmp/uploads` | Where uploaded files are stored |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | `1440` | JWT expiry (24h) |
+| Variable                      | Default                                  | Description                          |
+| ----------------------------- | ---------------------------------------- | ------------------------------------ |
+| `HF_API_KEY`                  | _(required)_                             | Your Hugging Face API key            |
+| `HF_LLM_MODEL`                | `meta-llama/Llama-2-7b-chat-hf`          | Hugging Face LLM model ID            |
+| `HF_EMBEDDING_MODEL`          | `sentence-transformers/all-MiniLM-L6-v2` | Embedding model ID                   |
+| `SECRET_KEY`                  | _(required)_                             | JWT signing secret (change in prod!) |
+| `MONGODB_URL`                 | `mongodb://mongo:27017`                  | MongoDB connection string            |
+| `MONGODB_DB`                  | `docqa`                                  | Database name                        |
+| `REDIS_URL`                   | `redis://redis:6379`                     | Redis connection string              |
+| `RATE_LIMIT_PER_MINUTE`       | `30`                                     | API rate limit per IP                |
+| `MAX_FILE_SIZE_MB`            | `100`                                    | Max upload file size                 |
+| `UPLOAD_DIR`                  | `/tmp/uploads`                           | Where uploaded files are stored      |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | `1440`                                   | JWT expiry (24h)                     |
 
 ---
 

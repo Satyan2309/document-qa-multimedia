@@ -1,14 +1,11 @@
 import os
 import uuid
 import aiofiles
+import httpx
 from datetime import datetime
 from fastapi import UploadFile, HTTPException
 
 from llama_index.core import VectorStoreIndex, Document, Settings as LlamaSettings
-from llama_index.llms.openai import OpenAI
-from llama_index.embeddings.openai import OpenAIEmbedding
-
-from openai import AsyncOpenAI
 
 from app.core.config import get_settings
 from app.core.database import get_db, get_redis
@@ -16,9 +13,7 @@ from app.models.schemas import DocumentMeta
 
 settings = get_settings()
 
-# Configure LlamaIndex globals
-LlamaSettings.llm = OpenAI(model="gpt-4o-mini", api_key=settings.OPENAI_API_KEY)
-LlamaSettings.embed_model = OpenAIEmbedding(api_key=settings.OPENAI_API_KEY)
+HF_API_URL = "https://api-inference.huggingface.co/models"
 
 ALLOWED_TYPES = {
     "application/pdf": "pdf",
@@ -39,33 +34,52 @@ async def _save_upload(upload: UploadFile) -> str:
 
 
 async def _transcribe(file_path: str) -> tuple[str, list[dict]]:
-    """Transcribe audio/video using OpenAI Whisper and return (text, segments)."""
-    client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
+    """Transcribe audio/video using Hugging Face Automatic Speech Recognition."""
     with open(file_path, "rb") as f:
-        response = await client.audio.transcriptions.create(
-            model="whisper-1",
-            file=f,
-            response_format="verbose_json",
-            timestamp_granularities=["segment"],
+        audio_data = f.read()
+
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        response = await client.post(
+            f"{HF_API_URL}/openai/whisper-large-v3",
+            headers={"Authorization": f"Bearer {settings.HF_API_KEY}"},
+            content=audio_data,
         )
-    segments = [
-        {"start": s.start, "end": s.end, "text": s.text}
-        for s in (response.segments or [])
-    ]
-    return response.text, segments
+        if response.status_code != 200:
+            raise HTTPException(status_code=500, detail=f"HF Transcription error: {response.text}")
+
+        result = response.json()
+        text = result.get("text", "")
+
+        segments = []
+        if "chunks" in result:
+            for chunk in result["chunks"]:
+                segments.append({
+                    "start": chunk.get("timestamp", [0])[0],
+                    "end": chunk.get("timestamp", [0])[1] if len(chunk.get("timestamp", [])) > 1 else chunk.get("timestamp", [0])[0],
+                    "text": chunk.get("text", "")
+                })
+
+        return text, segments
 
 
 async def _summarize(text: str) -> str:
-    client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
-    resp = await client.chat.completions.create(
-        model="gpt-4o-mini",
-        messages=[
-            {"role": "system", "content": "You are a helpful summarization assistant. Provide a concise, structured summary."},
-            {"role": "user", "content": f"Summarize the following content in 3-5 sentences:\n\n{text[:8000]}"},
-        ],
-        max_tokens=500,
-    )
-    return resp.choices[0].message.content
+    """Summarize text using Hugging Face Summarization model."""
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        response = await client.post(
+            f"{HF_API_URL}/facebook/bart-large-cnn",
+            headers={"Authorization": f"Bearer {settings.HF_API_KEY}"},
+            json={
+                "inputs": text[:1024],
+                "parameters": {"max_length": 150, "min_length": 50}
+            },
+        )
+        if response.status_code != 200:
+            return None
+
+        result = response.json()
+        if isinstance(result, list) and len(result) > 0:
+            return result[0].get("summary_text", "")
+        return None
 
 
 async def ingest_document(upload: UploadFile, user_id: str) -> DocumentMeta:
@@ -97,10 +111,9 @@ async def ingest_document(upload: UploadFile, user_id: str) -> DocumentMeta:
 
     summary = await _summarize(raw_text) if raw_text.strip() else None
 
-    # Build LlamaIndex — persist as JSON-serialisable node list
+    # Build LlamaIndex
     llama_doc = Document(text=raw_text, metadata={"doc_id": doc_id, "filename": upload.filename})
     index = VectorStoreIndex.from_documents([llama_doc])
-    # Serialise nodes so we can reconstruct the index later without a vector store
     nodes_json = [node.to_json() for node in index.docstore.docs.values()]
 
     db = get_db()
@@ -119,7 +132,6 @@ async def ingest_document(upload: UploadFile, user_id: str) -> DocumentMeta:
         "nodes_json": nodes_json,
     })
 
-    # Cache summary in Redis
     redis = get_redis()
     if redis and summary:
         await redis.setex(f"summary:{doc_id}", 3600, summary)
