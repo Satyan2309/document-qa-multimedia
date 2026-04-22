@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+dist/
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Node
+node_modules/
+frontend/dist/
+frontend/.env
+
+# Env
+.env
+*.env
+
+# Docker
+*.log
+
+# Uploads
+/tmp/uploads/
+
+# IDE
+.vscode/
+.idea/
+*.swp

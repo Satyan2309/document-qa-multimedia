@@ -1,0 +1,36 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  *, *::before, *::after { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    @apply bg-ink text-paper font-body antialiased;
+    background-image: radial-gradient(ellipse 80% 60% at 50% -10%, rgba(232,83,58,0.08) 0%, transparent 70%);
+  }
+  ::-webkit-scrollbar { width: 6px; }
+  ::-webkit-scrollbar-track { @apply bg-surface; }
+  ::-webkit-scrollbar-thumb { @apply bg-border rounded-full; }
+}
+
+@layer components {
+  .btn-primary {
+    @apply bg-accent hover:bg-orange-500 text-white font-display font-semibold
+           px-5 py-2.5 rounded-lg transition-all duration-200
+           hover:shadow-lg hover:shadow-accent/20 active:scale-95;
+  }
+  .btn-ghost {
+    @apply bg-transparent border border-border hover:border-accent/50
+           text-muted hover:text-paper px-5 py-2.5 rounded-lg
+           transition-all duration-200 font-body text-sm;
+  }
+  .card {
+    @apply bg-surface border border-border rounded-xl p-5;
+  }
+  .input {
+    @apply w-full bg-ink border border-border rounded-lg px-4 py-2.5
+           text-paper placeholder-muted focus:outline-none focus:border-accent/60
+           transition-colors duration-200 font-body text-sm;
+  }
+}
